@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Planar CMOS vs FinFET VCO Schematics</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --background: #ffffff;
+      --card: #f8fafc;
+      --border: #cbd5e1;
+      --card-border: #e2e8f0;
+      --foreground: #0f172a;
+      --muted-foreground: #475569;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --success: #16a34a;
+      --error: #dc2626;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #0f172a;
+        --card: #1e293b;
+        --border: #334155;
+        --card-border: #334155;
+        --foreground: #f1f5f9;
+        --muted-foreground: #94a3b8;
+        --primary: #3b82f6;
+        --primary-foreground: #ffffff;
+        --success: #22c55e;
+        --error: #ef4444;
+      }
+    }
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--background);
+      color: var(--foreground);
+    }
+  </style>
+</head>
+<body class="antialiased p-4 sm:p-6 max-w-5xl mx-auto">
+  <div class="space-y-3 min-w-0">
+    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="inline-flex rounded-md border border-[var(--border)] bg-[var(--card)] p-0.5 text-xs font-medium">
+        <button id="btn-ring" type="button" class="px-3 py-1 rounded transition-colors cursor-pointer">
+          Ring VCO
+        </button>
+        <button id="btn-lc" type="button" class="px-3 py-1 rounded transition-colors cursor-pointer">
+          LC-Tank VCO
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 text-xs text-[var(--muted-foreground)]">
+        <span class="inline-flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-full bg-[var(--error)] inline-block"></span>
+          Planar bottleneck
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-full bg-[var(--success)] inline-block"></span>
+          FinFET adaptation
+        </span>
+      </div>
+    </div>
+
+    <div class="w-full overflow-x-auto">
+      <svg id="schematic-svg" viewBox="0 0 820 355" class="w-full min-w-[640px] h-auto block select-none" role="img" aria-label="Planar CMOS vs FinFET VCO Schematic Comparison"></svg>
+    </div>
+
+    <div id="summary-bar" class="text-xs text-[var(--muted-foreground)] pt-2 border-t border-[var(--card-border)] leading-relaxed"></div>
+  </div>
+
+  <script>
+    const svg = document.getElementById('schematic-svg');
+    const btnRing = document.getElementById('btn-ring');
+    const btnLc = document.getElementById('btn-lc');
+    const summaryBar = document.getElementById('summary-bar');
+
+    let currentMode = 'ring';
+
+    function el(tag, attrs = {}, text = null) {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        node.setAttribute(k, v);
+      }
+      if (text !== null) node.textContent = text;
+      return node;
+    }
+
+    function wire(x1, y1, x2, y2, color = 'var(--foreground)', width = 1.6, dash = null) {
+      const attrs = { x1, y1, x2, y2, stroke: color, 'stroke-width': width, 'stroke-linecap': 'round' };
+      if (dash) attrs['stroke-dasharray'] = dash;
+      return el('line', attrs);
+    }
+
+    function dot(cx, cy, color = 'var(--foreground)', r = 2.8) {
+      return el('circle', { cx, cy, r, fill: color });
+    }
+
+    function txt(x, y, text, opts = {}) {
+      return el('text', {
+        x,
+        y,
+        fill: opts.color || 'var(--foreground)',
+        'font-size': opts.size || 12,
+        'font-weight': opts.weight || '500',
+        'text-anchor': opts.anchor || 'start',
+        'font-family': opts.mono ? 'ui-monospace, SFMono-Regular, Menlo, monospace' : 'inherit'
+      }, text);
+    }
+
+    function box(x, y, w, h, opts = {}) {
+      return el('rect', {
+        x, y, width: w, height: h,
+        rx: opts.rx ?? 8,
+        fill: opts.fill || 'var(--card)',
+        stroke: opts.stroke || 'var(--border)',
+        'stroke-width': opts.sw || 1.2,
+        'stroke-dasharray': opts.dash || ''
+      });
+    }
+
+    function mos(parent, x, yTop, type, dir = 'left', label = '', sub = '', accent = null) {
+      const g = el('g');
+      const c = accent || 'var(--foreground)';
+      const s = dir === 'left' ? -1 : 1;
+      const yMid = yTop + 20;
+
+      g.appendChild(wire(x, yTop, x, yTop + 10, c));
+      g.appendChild(wire(x, yTop + 30, x, yTop + 40, c));
+      g.appendChild(wire(x, yTop + 10, x + s * 10, yTop + 10, c));
+      g.appendChild(wire(x, yTop + 30, x + s * 10, yTop + 30, c));
+      g.appendChild(wire(x + s * 10, yTop + 8, x + s * 10, yTop + 32, c, 2));
+      g.appendChild(wire(x + s * 15, yTop + 10, x + s * 15, yTop + 30, c, 2));
+
+      if (type === 'pmos') {
+        g.appendChild(el('circle', {
+          cx: x + s * 19, cy: yMid, r: 3.2,
+          fill: 'var(--card)', stroke: c, 'stroke-width': 1.5
+        }));
+        g.appendChild(wire(x + s * 22.5, yMid, x + s * 32, yMid, c));
+      } else {
+        g.appendChild(wire(x + s * 15, yMid, x + s * 32, yMid, c));
+      }
+
+      const ay = type === 'pmos' ? yTop + 10 : yTop + 30;
+      const ax = x + s * 5;
+      const pts = type === 'pmos'
+        ? (dir === 'left' ? `${ax+3},${ay-3} ${ax-2},${ay} ${ax+3},${ay+3}` : `${ax-3},${ay-3} ${ax+2},${ay} ${ax-3},${ay+3}`)
+        : (dir === 'left' ? `${ax-3},${ay-3} ${ax+2},${ay} ${ax-3},${ay+3}` : `${ax+3},${ay-3} ${ax-2},${ay} ${ax+3},${ay+3}`);
+      g.appendChild(el('polygon', { points: pts, fill: c }));
+
+      const lx = x - s * 8;
+      const anchor = dir === 'left' ? 'start' : 'end';
+      if (label) g.appendChild(txt(lx, yMid - 2, label, { anchor, weight: '600', color: c }));
+      if (sub) g.appendChild(txt(lx, yMid + 13, sub, { anchor, color: 'var(--muted-foreground)', mono: true }));
+
+      parent.appendChild(g);
+    }
+
+    function gnd(parent, x, y) {
+      const g = el('g');
+      g.appendChild(wire(x, y, x, y + 8));
+      g.appendChild(wire(x - 10, y + 8, x + 10, y + 8, 'var(--foreground)', 1.8));
+      g.appendChild(wire(x - 6, y + 12, x + 6, y + 12, 'var(--foreground)', 1.5));
+      g.appendChild(wire(x - 2.5, y + 16, x + 2.5, y + 16, 'var(--foreground)', 1.2));
+      parent.appendChild(g);
+    }
+
+    function cap(parent, x1, y, x2, label = '', sub = '', accent = 'var(--foreground)') {
+      const g = el('g');
+      const mid = (x1 + x2) / 2;
+      g.appendChild(wire(x1, y, mid - 4, y, accent));
+      g.appendChild(wire(mid + 4, y, x2, y, accent));
+      g.appendChild(wire(mid - 4, y - 9, mid - 4, y + 9, accent, 2));
+      g.appendChild(wire(mid + 4, y - 9, mid + 4, y + 9, accent, 2));
+      if (label) g.appendChild(txt(mid, y - 13, label, { anchor: 'middle', color: accent, weight: '600' }));
+      if (sub) g.appendChild(txt(mid, y + 21, sub, { anchor: 'middle', color: 'var(--muted-foreground)', mono: true }));
+      parent.appendChild(g);
+    }
+
+    function inductorH(parent, x1, y, x2, loops = 4, color = 'var(--foreground)') {
+      const w = x2 - x1;
+      const step = w / loops;
+      let d = `M ${x1} ${y}`;
+      for (let i = 0; i < loops; i++) {
+        const sx = x1 + i * step;
+        const ex = sx + step;
+        d += ` A ${step / 2} ${step / 2} 0 0 1 ${ex} ${y}`;
+      }
+      parent.appendChild(el('path', {
+        d, fill: 'none', stroke: color, 'stroke-width': 1.8, 'stroke-linecap': 'round'
+      }));
+    }
+
+    function drawRing() {
+      svg.appendChild(box(6, 6, 396, 343));
+      svg.appendChild(txt(20, 28, 'Traditional Planar: 4-Stack Current-Starved Cell', { weight: '700' }));
+
+      svg.appendChild(wire(85, 50, 195, 50, 'var(--foreground)', 2));
+      svg.appendChild(txt(80, 54, 'VDD', { anchor: 'end', weight: '600', mono: true }));
+      svg.appendChild(dot(140, 50));
+
+      mos(svg, 140, 56, 'pmos', 'left', 'MP_hdr', 'W/L cont.');
+      svg.appendChild(wire(140, 96, 140, 108));
+      mos(svg, 140, 108, 'pmos', 'left', 'MP_core', 'in');
+      svg.appendChild(wire(140, 148, 140, 174));
+      svg.appendChild(dot(140, 161));
+      svg.appendChild(wire(140, 161, 222, 161));
+      svg.appendChild(txt(226, 165, 'out', { weight: '600', mono: true }));
+
+      mos(svg, 140, 174, 'nmos', 'left', 'MN_core', 'in');
+      svg.appendChild(wire(140, 214, 140, 226));
+      mos(svg, 140, 226, 'nmos', 'left', 'MN_ftr', 'W/L cont.');
+      svg.appendChild(wire(140, 266, 140, 280));
+      gnd(svg, 140, 280);
+
+      svg.appendChild(wire(94, 76, 108, 76));
+      svg.appendChild(txt(90, 80, 'Vbp', { anchor: 'end', mono: true, color: 'var(--muted-foreground)' }));
+      svg.appendChild(wire(94, 128, 94, 194));
+      svg.appendChild(wire(94, 128, 108, 128));
+      svg.appendChild(wire(94, 194, 108, 194));
+      svg.appendChild(wire(76, 161, 94, 161));
+      svg.appendChild(dot(94, 161));
+      svg.appendChild(txt(72, 165, 'in', { anchor: 'end', weight: '600', mono: true }));
+      svg.appendChild(wire(94, 246, 108, 246));
+      svg.appendChild(txt(90, 250, 'Vctrl', { anchor: 'end', mono: true, color: 'var(--error)', weight: '600' }));
+
+      svg.appendChild(box(218, 62, 172, 82, { stroke: 'var(--error)', fill: 'var(--background)' }));
+      svg.appendChild(txt(228, 82, '4-Stack Headroom Limit', { color: 'var(--error)', weight: '700' }));
+      svg.appendChild(txt(228, 100, '• 4×VDSAT fails at 0.8V', { color: 'var(--foreground)' }));
+      svg.appendChild(txt(228, 117, '• High K_VCO -> jitter', { color: 'var(--foreground)' }));
+      svg.appendChild(txt(228, 134, '• Strong 1/f noise', { color: 'var(--foreground)' }));
+
+      svg.appendChild(box(218, 200, 172, 132, { fill: 'var(--background)' }));
+      svg.appendChild(txt(228, 220, 'Classic N-Stage Loop', { weight: '600', color: 'var(--muted-foreground)' }));
+      svg.appendChild(txt(228, 242, '[S1] → [S2] → [S3]', { mono: true }));
+      svg.appendChild(txt(228, 260, ' ↑_____________|', { mono: true }));
+      svg.appendChild(txt(228, 286, 'Continuous W/L sizing', { color: 'var(--muted-foreground)' }));
+      svg.appendChild(txt(228, 304, 'No dummy fin isolation', { color: 'var(--error)' }));
+
+      svg.appendChild(box(418, 6, 396, 343));
+      svg.appendChild(txt(432, 28, 'FinFET Style: Supply-Regulated 2-Stack + Hybrid Tuning', { weight: '700' }));
+
+      svg.appendChild(wire(490, 50, 680, 50, 'var(--foreground)', 2));
+      svg.appendChild(txt(428, 54, 'VDD 0.8V', { anchor: 'start', weight: '600', mono: true }));
+      svg.appendChild(dot(508, 50));
+
+      mos(svg, 508, 56, 'pmos', 'left', 'M_reg', 'L_ana, 12M', 'var(--success)');
+      svg.appendChild(wire(462, 76, 476, 76, 'var(--success)'));
+      svg.appendChild(txt(428, 80, 'Vctrl', { anchor: 'start', mono: true, color: 'var(--success)', weight: '600' }));
+
+      svg.appendChild(wire(508, 96, 508, 104, 'var(--success)'));
+      svg.appendChild(wire(508, 104, 636, 104, 'var(--success)', 2));
+      svg.appendChild(dot(618, 104, 'var(--success)'));
+      svg.appendChild(txt(562, 98, 'V_reg (LDO)', { anchor: 'middle', color: 'var(--success)', mono: true, weight: '600' }));
+
+      mos(svg, 618, 114, 'pmos', 'left', 'MP', 'L_min, N=8', 'var(--success)');
+      svg.appendChild(wire(618, 104, 618, 114));
+      svg.appendChild(wire(618, 154, 618, 186));
+      svg.appendChild(dot(618, 170));
+      mos(svg, 618, 186, 'nmos', 'left', 'MN', 'L_min, N=4', 'var(--success)');
+      svg.appendChild(wire(618, 226, 618, 244));
+      gnd(svg, 618, 244);
+
+      svg.appendChild(wire(572, 134, 572, 206));
+      svg.appendChild(wire(572, 134, 586, 134));
+      svg.appendChild(wire(572, 206, 586, 206));
+      svg.appendChild(wire(554, 170, 572, 170));
+      svg.appendChild(dot(572, 170));
+      svg.appendChild(txt(550, 174, 'in', { anchor: 'end', weight: '600', mono: true }));
+
+      svg.appendChild(wire(618, 170, 712, 170));
+      svg.appendChild(dot(712, 170));
+      svg.appendChild(txt(716, 160, 'out → next', { weight: '600', mono: true }));
+
+      svg.appendChild(wire(712, 170, 712, 202));
+      cap(svg, 712, 202, 772, 'MOM Bank', 'D[3:0]', 'var(--primary)');
+      svg.appendChild(wire(772, 202, 772, 244));
+      gnd(svg, 772, 244);
+
+      svg.appendChild(wire(712, 170, 712, 128));
+      cap(svg, 712, 128, 772, 'Varactor', 'Vfine', 'var(--primary)');
+      svg.appendChild(wire(772, 128, 788, 128));
+      svg.appendChild(txt(790, 132, 'Vc', { mono: true, color: 'var(--primary)' }));
+
+      svg.appendChild(box(432, 272, 368, 64, { stroke: 'var(--success)', fill: 'var(--background)' }));
+      svg.appendChild(txt(444, 292, 'FinFET Layout & Sizing Rules:', { color: 'var(--success)', weight: '700' }));
+      svg.appendChild(txt(444, 310, '• 2-stack core preserves full swing at 0.8V; low K_VCO', { color: 'var(--foreground)' }));
+      svg.appendChild(txt(444, 326, '• Identical unit cells + dummy fins + multi-via M0/M1', { color: 'var(--foreground)' }));
+    }
+
+    function drawLC() {
+      svg.appendChild(box(6, 6, 396, 343));
+      svg.appendChild(txt(20, 28, 'Traditional Planar: Tail + Complementary LC VCO', { weight: '700' }));
+
+      svg.appendChild(wire(175, 42, 225, 42, 'var(--foreground)', 2));
+      svg.appendChild(txt(170, 46, 'VDD', { anchor: 'end', mono: true, weight: '600' }));
+      mos(svg, 200, 44, 'pmos', 'left', 'M_tail', 'I_bias', 'var(--error)');
+      svg.appendChild(wire(160, 64, 168, 64));
+      svg.appendChild(txt(156, 68, 'Vb', { anchor: 'end', mono: true }));
+
+      svg.appendChild(wire(200, 84, 200, 94));
+      svg.appendChild(wire(115, 94, 285, 94));
+      svg.appendChild(dot(200, 94));
+      mos(svg, 115, 96, 'pmos', 'right', 'MP1', '');
+      mos(svg, 285, 96, 'pmos', 'left', 'MP2', '');
+
+      svg.appendChild(wire(115, 136, 115, 184));
+      svg.appendChild(wire(285, 136, 285, 184));
+      svg.appendChild(dot(115, 156));
+      svg.appendChild(dot(285, 156));
+      svg.appendChild(txt(98, 152, 'V+', { anchor: 'end', mono: true, weight: '600' }));
+      svg.appendChild(txt(302, 152, 'V-', { anchor: 'start', mono: true, weight: '600' }));
+
+      svg.appendChild(wire(147, 116, 285, 156, 'var(--muted-foreground)', 1.2, '3 2'));
+      svg.appendChild(wire(253, 116, 115, 156, 'var(--muted-foreground)', 1.2, '3 2'));
+
+      inductorH(svg, 150, 148, 250, 4);
+      svg.appendChild(wire(115, 148, 150, 148));
+      svg.appendChild(wire(250, 148, 285, 148));
+      svg.appendChild(txt(200, 132, 'L_tank', { anchor: 'middle', mono: true }));
+      cap(svg, 145, 174, 255, 'Large Varactor', 'High K_VCO', 'var(--error)');
+      svg.appendChild(wire(115, 174, 145, 174));
+      svg.appendChild(wire(255, 174, 285, 174));
+
+      mos(svg, 115, 186, 'nmos', 'right', 'MN1', '');
+      mos(svg, 285, 186, 'nmos', 'left', 'MN2', '');
+      svg.appendChild(wire(147, 206, 285, 156, 'var(--muted-foreground)', 1.2, '3 2'));
+      svg.appendChild(wire(253, 206, 115, 156, 'var(--muted-foreground)', 1.2, '3 2'));
+
+      svg.appendChild(wire(115, 226, 115, 240));
+      svg.appendChild(wire(285, 226, 285, 240));
+      svg.appendChild(wire(115, 240, 285, 240));
+      svg.appendChild(dot(200, 240));
+      gnd(svg, 200, 240);
+
+      svg.appendChild(box(20, 272, 368, 64, { stroke: 'var(--error)', fill: 'var(--background)' }));
+      svg.appendChild(txt(32, 292, 'Planar Issues at FinFET Node:', { color: 'var(--error)', weight: '700' }));
+      svg.appendChild(txt(32, 310, '• 3-stack (Tail + PMOS + NMOS) starves swing at 0.8V', { color: 'var(--foreground)' }));
+      svg.appendChild(txt(32, 326, '• Large varactor + low tail r_o worsen phase noise', { color: 'var(--foreground)' }));
+
+      svg.appendChild(box(418, 6, 396, 343));
+      svg.appendChild(txt(432, 28, 'FinFET Style: NMOS-Only (-gm) + MOM Bank + 2f₀ Filter', { weight: '700' }));
+
+      svg.appendChild(wire(590, 44, 642, 44, 'var(--foreground)', 2));
+      svg.appendChild(txt(648, 48, 'VDD 0.8V', { mono: true, weight: '600' }));
+      svg.appendChild(wire(616, 44, 616, 68, 'var(--success)', 1.8));
+      svg.appendChild(dot(616, 44));
+      svg.appendChild(dot(616, 68, 'var(--success)'));
+
+      svg.appendChild(wire(525, 82, 566, 82));
+      inductorH(svg, 566, 82, 666, 4, 'var(--success)');
+      svg.appendChild(wire(666, 82, 707, 82));
+      svg.appendChild(txt(616, 64, 'L_tank', { anchor: 'middle', mono: true, color: 'var(--success)', weight: '600' }));
+
+      svg.appendChild(wire(525, 82, 525, 172));
+      svg.appendChild(wire(707, 82, 707, 172));
+      svg.appendChild(dot(525, 114));
+      svg.appendChild(dot(707, 114));
+      svg.appendChild(dot(525, 152));
+      svg.appendChild(dot(707, 152));
+      svg.appendChild(txt(515, 118, 'V+', { anchor: 'end', mono: true, weight: '600' }));
+      svg.appendChild(txt(717, 118, 'V-', { anchor: 'start', mono: true, weight: '600' }));
+
+      cap(svg, 525, 114, 707, 'MOM Bank D[4:0] (Coarse)', '', 'var(--primary)');
+      cap(svg, 525, 152, 707, 'Fine Varactor (Vctrl)', '', 'var(--primary)');
+
+      mos(svg, 525, 174, 'nmos', 'right', 'MN1', 'Nfin=4×16', 'var(--success)');
+      mos(svg, 707, 174, 'nmos', 'left', 'MN2', 'Nfin=4×16', 'var(--success)');
+      svg.appendChild(wire(557, 194, 707, 152, 'var(--muted-foreground)', 1.2, '3 2'));
+      svg.appendChild(wire(675, 194, 525, 152, 'var(--muted-foreground)', 1.2, '3 2'));
+
+      svg.appendChild(wire(525, 214, 525, 224));
+      svg.appendChild(wire(707, 214, 707, 224));
+      svg.appendChild(wire(525, 224, 707, 224));
+      svg.appendChild(dot(616, 224, 'var(--success)'));
+
+      svg.appendChild(wire(616, 224, 616, 232, 'var(--success)'));
+      svg.appendChild(box(560, 232, 112, 24, { rx: 4, stroke: 'var(--success)', fill: 'var(--background)' }));
+      svg.appendChild(txt(616, 248, '2f₀ LC Filter', { anchor: 'middle', color: 'var(--success)', mono: true, weight: '600' }));
+      mos(svg, 616, 256, 'nmos', 'left', 'M_tail', 'L_ana, N=24', 'var(--success)');
+      svg.appendChild(wire(576, 276, 584, 276));
+      svg.appendChild(txt(572, 280, 'Vb', { anchor: 'end', mono: true }));
+      svg.appendChild(wire(616, 296, 616, 302));
+      gnd(svg, 616, 302);
+
+      svg.appendChild(txt(432, 326, '• Thick top-metal tank + multi-via M0/M1 preserve Q', { color: 'var(--success)', weight: '600' }));
+      svg.appendChild(txt(432, 342, '• Common-centroid MN1/MN2 + dummy fins cut mismatch', { color: 'var(--muted-foreground)' }));
+    }
+
+    function render() {
+      svg.innerHTML = '';
+      if (currentMode === 'ring') {
+        drawRing();
+        btnRing.className = 'px-3 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] transition-colors cursor-pointer';
+        btnLc.className = 'px-3 py-1 rounded text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors cursor-pointer';
+        summaryBar.textContent = 'Ring VCO: Move bias/tuning out of the core stack into a supply regulator (L_analog) + hybrid coarse MOM cap bank, leaving a 2-transistor inverter core with full swing at 0.8V.';
+      } else {
+        drawLC();
+        btnLc.className = 'px-3 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] transition-colors cursor-pointer';
+        btnRing.className = 'px-3 py-1 rounded text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors cursor-pointer';
+        summaryBar.textContent = 'LC-Tank VCO: Drop the PMOS cross-coupled stack to maximize tank swing at 0.8V, split tuning into a switched MOM cap bank + small fine varactor, and add a 2f₀ tail filter.';
+      }
+    }
+
+    btnRing.addEventListener('click', () => { currentMode = 'ring'; render(); });
+    btnLc.addEventListener('click', () => { currentMode = 'lc'; render(); });
+    render();
+  </script>
+</body>
+</html>
